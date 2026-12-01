@@ -13,10 +13,12 @@ export declare class CloudTasksQueue {
     addHandler(handlerId: string, handler: CloudTasksHandler): void;
     getHandler(id: string): CloudTasksHandler;
     addTask(handlerId: string, args?: unknown[], { dispatchDeadline, // https://cloud.google.com/tasks/docs/reference/rest/v2beta3/projects.locations.queues.tasks#Task.FIELDS.dispatch_deadline
+    name, // https://cloud.google.com/tasks/docs/reference/rest/v2/projects.locations.queues.tasks#Task.FIELDS.name
     scheduleTime, }?: {
         dispatchDeadline?: number;
+        name?: string;
         scheduleTime?: Date;
-    }): Promise<void>;
+    }): Promise<boolean>;
     private get cloudTasksClient();
     private buildCloudTasksQueueRetryConfig;
     private buildGoogleDuration;
