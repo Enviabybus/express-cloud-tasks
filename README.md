@@ -46,6 +46,10 @@ myQueue.addTask(
   }
 );
 
+// Named task: Cloud Tasks rejects a second task with the same name (deduplication).
+// addTask resolves to `false` when the task already exists, `true` when it was created.
+const created = await myQueue.addTask('the-handler-id', ['only once'], { name: 'my-unique-task-id' });
+
 app.use(cloudTasks.api);
 ```
 

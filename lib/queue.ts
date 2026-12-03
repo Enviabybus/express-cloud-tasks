@@ -5,6 +5,8 @@ import { google } from '@google-cloud/tasks/build/protos/protos';
 import { CloudTasksConfig, validateConfig } from './config';
 import { CloudTasksError } from './error';
 
+const ALREADY_EXISTS_GRPC_CODE = 6;
+
 type CloudTasksHandler = (...args: unknown[]) => unknown;
 
 export interface CloudTasksPayload {
@@ -42,12 +44,14 @@ export class CloudTasksQueue {
     args: unknown[] = [],
     {
       dispatchDeadline, // https://cloud.google.com/tasks/docs/reference/rest/v2beta3/projects.locations.queues.tasks#Task.FIELDS.dispatch_deadline
+      name, // https://cloud.google.com/tasks/docs/reference/rest/v2/projects.locations.queues.tasks#Task.FIELDS.name
       scheduleTime, // https://cloud.google.com/tasks/docs/reference/rest/v2beta3/projects.locations.queues.tasks#Task.FIELDS.schedule_time
     }: {
       dispatchDeadline?: number, // milliseconds
+      name?: string, // task id. Tasks with the same name are deduplicated by Cloud Tasks
       scheduleTime?: Date,
     } = {},
-  ): Promise<void> {
+  ): Promise<boolean> {
     const {
       handlerPath,
       project,
@@ -60,22 +64,31 @@ export class CloudTasksQueue {
       ? { oidcToken: { serviceAccountEmail: `${serviceAccount}@${project}.iam.gserviceaccount.com` } }
       : {};
 
-    await this.cloudTasksClient.createTask({
-      parent: cloudTasksQueue.name,
-      task: { // https://cloud.google.com/tasks/docs/reference/rest/v2beta3/projects.locations.queues.tasks#Task
-        httpRequest: {
-          httpMethod: 'POST',
-          url: new URL(handlerPath, serviceUrl).href,
-          headers: {
-            'Content-Type': 'application/octet-stream',
+    try {
+      await this.cloudTasksClient.createTask({
+        parent: cloudTasksQueue.name,
+        task: { // https://cloud.google.com/tasks/docs/reference/rest/v2beta3/projects.locations.queues.tasks#Task
+          ...(name ? { name: `${cloudTasksQueue.name}/tasks/${name}` } : {}),
+          httpRequest: {
+            httpMethod: 'POST',
+            url: new URL(handlerPath, serviceUrl).href,
+            headers: {
+              'Content-Type': 'application/octet-stream',
+            },
+            body: Buffer.from(JSON.stringify(payload)).toString('base64'),
+            ...oidcToken,
           },
-          body: Buffer.from(JSON.stringify(payload)).toString('base64'),
-          ...oidcToken,
+          ...(dispatchDeadline ? { dispatchDeadline: this.buildGoogleDuration(dispatchDeadline) } : {}),
+          ...(scheduleTime ? { scheduleTime: this.buildGoogleTimestamp(scheduleTime) } : {}),
         },
-        ...(dispatchDeadline ? { dispatchDeadline: this.buildGoogleDuration(dispatchDeadline) } : {}),
-        ...(scheduleTime ? { scheduleTime: this.buildGoogleTimestamp(scheduleTime) } : {}),
-      },
-    });
+      });
+    } catch (error) {
+      // ALREADY_EXISTS: a task with this name exists or existed recently in the queue
+      if (name && (error as { code?: number }).code === ALREADY_EXISTS_GRPC_CODE) { return false; }
+      throw error;
+    }
+
+    return true;
   }
 
   private get cloudTasksClient(): v2.CloudTasksClient {
