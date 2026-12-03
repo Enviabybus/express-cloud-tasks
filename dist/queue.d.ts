@@ -1,5 +1,5 @@
 import { CloudTasksConfig } from './config';
-declare type CloudTasksHandler = (...args: unknown[]) => unknown;
+type CloudTasksHandler = (...args: unknown[]) => unknown;
 export interface CloudTasksPayload {
     handlerId: string;
     args: any[];

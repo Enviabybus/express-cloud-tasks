@@ -2,7 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.validateConfig = void 0;
 const error_1 = require("./error");
-exports.validateConfig = (config) => {
+const validateConfig = (config) => {
     const { handlerPath, location, project, serviceUrl, } = config;
     if (!handlerPath) {
         throw new error_1.CloudTasksError('Missing handlerPath on config');
@@ -17,4 +17,5 @@ exports.validateConfig = (config) => {
         throw new error_1.CloudTasksError('Missing serviceUrl on config');
     }
 };
+exports.validateConfig = validateConfig;
 //# sourceMappingURL=config.js.map

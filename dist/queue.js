@@ -18,7 +18,7 @@ const ALREADY_EXISTS_GRPC_CODE = 6;
 class CloudTasksQueue {
     constructor(name, config) {
         this.handlers = {};
-        config_1.validateConfig(config);
+        (0, config_1.validateConfig)(config);
         this.config = config;
         this.name = name;
     }
@@ -34,7 +34,8 @@ class CloudTasksQueue {
     }
     addTask(handlerId, args = [], { dispatchDeadline, // https://cloud.google.com/tasks/docs/reference/rest/v2beta3/projects.locations.queues.tasks#Task.FIELDS.dispatch_deadline
     name, // https://cloud.google.com/tasks/docs/reference/rest/v2/projects.locations.queues.tasks#Task.FIELDS.name
-    scheduleTime, } = {}) {
+    scheduleTime, // https://cloud.google.com/tasks/docs/reference/rest/v2beta3/projects.locations.queues.tasks#Task.FIELDS.schedule_time
+     } = {}) {
         return __awaiter(this, void 0, void 0, function* () {
             const { handlerPath, project, serviceAccount, serviceUrl, } = this.config;
             const cloudTasksQueue = yield this.getCloudTaskQueue();

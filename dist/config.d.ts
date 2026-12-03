@@ -1,4 +1,4 @@
-export declare type CloudTasksConfig = {
+export type CloudTasksConfig = {
     handlerPath: string;
     location: string;
     project: string;

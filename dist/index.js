@@ -13,9 +13,9 @@ exports.CloudTasksQueue = exports.CloudTasksApi = exports.CloudTasks = void 0;
 const api_1 = require("./api");
 const error_1 = require("./error");
 const queue_1 = require("./queue");
-exports.CloudTasks = (config) => {
+const CloudTasks = (config) => {
     const queues = {};
-    const api = api_1.CloudTasksApi(config, (queueName, handlerId, args) => __awaiter(void 0, void 0, void 0, function* () {
+    const api = (0, api_1.CloudTasksApi)(config, (queueName, handlerId, args) => __awaiter(void 0, void 0, void 0, function* () {
         const queue = queues[queueName];
         if (!queue) {
             throw new error_1.CloudTasksError(`Queue '${queueName}' not found`);
@@ -33,6 +33,7 @@ exports.CloudTasks = (config) => {
         },
     };
 };
+exports.CloudTasks = CloudTasks;
 exports.default = exports.CloudTasks;
 var api_2 = require("./api");
 Object.defineProperty(exports, "CloudTasksApi", { enumerable: true, get: function () { return api_2.CloudTasksApi; } });

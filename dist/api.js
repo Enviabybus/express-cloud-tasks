@@ -18,8 +18,8 @@ const google_auth_library_1 = require("google-auth-library");
 const body_parser_1 = __importDefault(require("body-parser"));
 const express_1 = __importDefault(require("express"));
 const config_1 = require("./config");
-exports.CloudTasksApi = (config, loader) => {
-    config_1.validateConfig(config);
+const CloudTasksApi = (config, loader) => {
+    (0, config_1.validateConfig)(config);
     const router = express_1.default.Router();
     const { handlerPath, serviceUrl } = config;
     const authenticate = (token) => __awaiter(void 0, void 0, void 0, function* () {
@@ -73,4 +73,5 @@ exports.CloudTasksApi = (config, loader) => {
     }));
     return router;
 };
+exports.CloudTasksApi = CloudTasksApi;
 //# sourceMappingURL=api.js.map
