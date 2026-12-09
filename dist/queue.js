@@ -14,7 +14,9 @@ exports.CloudTasksQueue = void 0;
 const tasks_1 = require("@google-cloud/tasks");
 const config_1 = require("./config");
 const error_1 = require("./error");
+const NOT_FOUND_GRPC_CODE = 5;
 const ALREADY_EXISTS_GRPC_CODE = 6;
+const grpcCode = (error) => error.code;
 class CloudTasksQueue {
     constructor(name, config) {
         this.handlers = {};
@@ -37,23 +39,41 @@ class CloudTasksQueue {
     scheduleTime, // https://cloud.google.com/tasks/docs/reference/rest/v2beta3/projects.locations.queues.tasks#Task.FIELDS.schedule_time
      } = {}) {
         return __awaiter(this, void 0, void 0, function* () {
-            const { handlerPath, project, serviceAccount, serviceUrl, } = this.config;
-            const cloudTasksQueue = yield this.getCloudTaskQueue();
+            const { handlerPath, project, serviceAccount, serviceUrl } = this.config;
             const payload = { handlerId, args };
             const oidcToken = serviceAccount
-                ? { oidcToken: { serviceAccountEmail: `${serviceAccount}@${project}.iam.gserviceaccount.com` } }
+                ? {
+                    oidcToken: {
+                        serviceAccountEmail: `${serviceAccount}@${project}.iam.gserviceaccount.com`,
+                    },
+                }
                 : {};
-            try {
+            const createTask = (queuePath) => __awaiter(this, void 0, void 0, function* () {
                 yield this.cloudTasksClient.createTask({
-                    parent: cloudTasksQueue.name,
-                    task: Object.assign(Object.assign(Object.assign(Object.assign({}, (name ? { name: `${cloudTasksQueue.name}/tasks/${name}` } : {})), { httpRequest: Object.assign({ httpMethod: 'POST', url: new URL(handlerPath, serviceUrl).href, headers: {
-                                'Content-Type': 'application/octet-stream',
-                            }, body: Buffer.from(JSON.stringify(payload)).toString('base64') }, oidcToken) }), (dispatchDeadline ? { dispatchDeadline: this.buildGoogleDuration(dispatchDeadline) } : {})), (scheduleTime ? { scheduleTime: this.buildGoogleTimestamp(scheduleTime) } : {})),
+                    parent: queuePath,
+                    task: Object.assign(Object.assign(Object.assign(Object.assign({}, (name ? { name: `${queuePath}/tasks/${name}` } : {})), { httpRequest: Object.assign({ httpMethod: "POST", url: new URL(handlerPath, serviceUrl).href, headers: {
+                                "Content-Type": "application/octet-stream",
+                            }, body: Buffer.from(JSON.stringify(payload)).toString("base64") }, oidcToken) }), (dispatchDeadline
+                        ? { dispatchDeadline: this.buildGoogleDuration(dispatchDeadline) }
+                        : {})), (scheduleTime
+                        ? { scheduleTime: this.buildGoogleTimestamp(scheduleTime) }
+                        : {})),
                 });
+            });
+            try {
+                try {
+                    yield createTask(yield this.ensureQueue());
+                }
+                catch (error) {
+                    if (grpcCode(error) !== NOT_FOUND_GRPC_CODE) {
+                        throw error;
+                    }
+                    this.queueReady = undefined;
+                    yield createTask(yield this.ensureQueue());
+                }
             }
             catch (error) {
-                // ALREADY_EXISTS: a task with this name exists or existed recently in the queue
-                if (name && error.code === ALREADY_EXISTS_GRPC_CODE) {
+                if (name && grpcCode(error) === ALREADY_EXISTS_GRPC_CODE) {
                     return false;
                 }
                 throw error;
@@ -62,123 +82,145 @@ class CloudTasksQueue {
         });
     }
     get cloudTasksClient() {
-        if (this._cloudTasksClient) {
-            return this._cloudTasksClient;
+        const { project } = this.config;
+        const cachedClient = CloudTasksQueue.clients.get(project);
+        if (cachedClient) {
+            return cachedClient;
         }
-        this._cloudTasksClient = new tasks_1.CloudTasksClient({ projectId: this.config.project });
-        return this._cloudTasksClient;
+        const client = new tasks_1.CloudTasksClient({ projectId: project });
+        CloudTasksQueue.clients.set(project, client);
+        return client;
     }
-    // eslint-disable-next-line @typescript-eslint/explicit-function-return-type
-    buildCloudTasksQueueRetryConfig() {
-        if (!this.config.retryConfig) {
-            return {};
+    ensureQueue() {
+        if (!this.queueReady) {
+            this.queueReady = this.syncQueue().catch((error) => {
+                this.queueReady = undefined;
+                throw error;
+            });
         }
-        const { maxRetryDuration, minBackoff, maxBackoff, } = this.config.retryConfig;
-        return Object.assign(Object.assign({}, this.config.retryConfig), { maxRetryDuration: maxRetryDuration ? { seconds: maxRetryDuration / 1000 } : null, minBackoff: minBackoff ? { seconds: minBackoff / 1000 } : null, maxBackoff: maxBackoff ? { seconds: maxBackoff / 1000 } : null });
+        return this.queueReady;
     }
-    buildGoogleDuration(milliseconds) {
-        return { seconds: milliseconds / 1000 };
-    }
-    buildGoogleTimestamp(date) {
-        return { seconds: date.getTime() / 1000 };
-    }
-    getCloudTaskQueue() {
+    syncQueue() {
         return __awaiter(this, void 0, void 0, function* () {
             const { project, location } = this.config;
             const queuePath = this.cloudTasksClient.queuePath(project, location, this.name);
             try {
-                const response = yield this.cloudTasksClient.getQueue({ name: queuePath });
-                return this.updateQueue(response[0]);
+                const [queue] = yield this.cloudTasksClient.getQueue({ name: queuePath });
+                yield this.updateQueue(queue);
             }
-            catch (e) {
-                return this.createQueue();
+            catch (error) {
+                if (grpcCode(error) !== NOT_FOUND_GRPC_CODE) {
+                    throw error;
+                }
+                yield this.createQueue(queuePath);
             }
+            return queuePath;
         });
     }
-    createQueue() {
+    createQueue(queuePath) {
         return __awaiter(this, void 0, void 0, function* () {
             const { project, location } = this.config;
-            const queuePath = this.cloudTasksClient.queuePath(project, location, this.name);
             const locationPath = this.cloudTasksClient.locationPath(project, location);
-            const response = yield this.cloudTasksClient.createQueue({
-                parent: locationPath,
-                queue: {
-                    name: queuePath,
-                    rateLimits: Object.assign({}, this.config.rateLimits || {}),
-                    retryConfig: Object.assign({}, this.buildCloudTasksQueueRetryConfig()),
-                },
-            });
-            console.log(`[express-cloud-tasks] Created queue: ${queuePath}`);
-            return response[0];
+            try {
+                yield this.cloudTasksClient.createQueue({
+                    parent: locationPath,
+                    queue: {
+                        name: queuePath,
+                        rateLimits: this.buildRateLimits(),
+                        retryConfig: this.buildRetryConfig(),
+                    },
+                });
+                console.log(`[express-cloud-tasks] Created queue: ${queuePath}`);
+            }
+            catch (error) {
+                // Outro pod/processo criou a mesma fila ao mesmo tempo: só confere a config
+                if (grpcCode(error) !== ALREADY_EXISTS_GRPC_CODE) {
+                    throw error;
+                }
+                const [queue] = yield this.cloudTasksClient.getQueue({ name: queuePath });
+                yield this.updateQueue(queue);
+            }
         });
     }
     didQueueChanged(queue) {
-        var _a, _b, _c, _d, _e, _f, _g, _h;
+        var _a, _b, _c, _d, _e, _f, _g;
         const { rateLimits, retryConfig } = this.config;
         if (rateLimits) {
-            const { maxBurstSize, maxConcurrentDispatches, maxDispatchesPerSecond } = rateLimits;
-            if (maxBurstSize && maxBurstSize !== ((_a = queue.rateLimits) === null || _a === void 0 ? void 0 : _a.maxBurstSize)) {
+            const { maxConcurrentDispatches, maxDispatchesPerSecond } = rateLimits;
+            if (maxConcurrentDispatches &&
+                maxConcurrentDispatches !== ((_a = queue.rateLimits) === null || _a === void 0 ? void 0 : _a.maxConcurrentDispatches)) {
                 return true;
             }
-            if (maxConcurrentDispatches && maxConcurrentDispatches !== ((_b = queue.rateLimits) === null || _b === void 0 ? void 0 : _b.maxConcurrentDispatches)) {
-                return true;
-            }
-            if (maxDispatchesPerSecond && maxDispatchesPerSecond !== ((_c = queue.rateLimits) === null || _c === void 0 ? void 0 : _c.maxDispatchesPerSecond)) {
+            if (maxDispatchesPerSecond &&
+                maxDispatchesPerSecond !== ((_b = queue.rateLimits) === null || _b === void 0 ? void 0 : _b.maxDispatchesPerSecond)) {
                 return true;
             }
         }
         if (retryConfig) {
-            const { maxAttempts, maxBackoff, maxDoublings, maxRetryDuration, minBackoff } = retryConfig;
-            if (maxAttempts && maxAttempts !== ((_d = queue.retryConfig) === null || _d === void 0 ? void 0 : _d.maxAttempts)) {
+            const { maxAttempts, maxBackoff, maxDoublings, maxRetryDuration, minBackoff, } = retryConfig;
+            if (maxAttempts && maxAttempts !== ((_c = queue.retryConfig) === null || _c === void 0 ? void 0 : _c.maxAttempts)) {
                 return true;
             }
-            if (maxDoublings && maxDoublings !== ((_e = queue.retryConfig) === null || _e === void 0 ? void 0 : _e.maxDoublings)) {
+            if (maxDoublings && maxDoublings !== ((_d = queue.retryConfig) === null || _d === void 0 ? void 0 : _d.maxDoublings)) {
                 return true;
             }
-            if (maxRetryDuration && ((_f = queue.retryConfig) === null || _f === void 0 ? void 0 : _f.maxRetryDuration)) {
-                if (maxRetryDuration !== this.parseGoogleDuration(queue.retryConfig.maxRetryDuration)) {
-                    return true;
-                }
+            if (maxRetryDuration &&
+                maxRetryDuration !==
+                    this.parseGoogleDuration((_e = queue.retryConfig) === null || _e === void 0 ? void 0 : _e.maxRetryDuration)) {
+                return true;
             }
-            if (minBackoff && ((_g = queue.retryConfig) === null || _g === void 0 ? void 0 : _g.minBackoff)) {
-                if (minBackoff !== this.parseGoogleDuration(queue.retryConfig.minBackoff)) {
-                    return true;
-                }
+            if (minBackoff &&
+                minBackoff !== this.parseGoogleDuration((_f = queue.retryConfig) === null || _f === void 0 ? void 0 : _f.minBackoff)) {
+                return true;
             }
-            if (maxBackoff && ((_h = queue.retryConfig) === null || _h === void 0 ? void 0 : _h.maxBackoff)) {
-                if (maxBackoff !== this.parseGoogleDuration(queue.retryConfig.maxBackoff)) {
-                    return true;
-                }
+            if (maxBackoff &&
+                maxBackoff !== this.parseGoogleDuration((_g = queue.retryConfig) === null || _g === void 0 ? void 0 : _g.maxBackoff)) {
+                return true;
             }
         }
         return false;
     }
-    parseGoogleDuration(duration) {
-        if (duration.nanos) {
-            return duration.nanos / 1000 / 1000;
-        }
-        if (duration.seconds) {
-            return +duration.seconds * 1000;
-        }
-        return 0;
-    }
     updateQueue(queue) {
         return __awaiter(this, void 0, void 0, function* () {
             if (!this.didQueueChanged(queue)) {
-                return queue;
+                return;
             }
-            const { rateLimits, retryConfig } = queue;
-            if (rateLimits) {
-                queue.rateLimits = rateLimits;
-            }
-            if (retryConfig) {
-                queue.retryConfig = this.buildCloudTasksQueueRetryConfig();
-            }
-            const response = yield this.cloudTasksClient.updateQueue({ queue });
+            yield this.cloudTasksClient.updateQueue({
+                queue: Object.assign(Object.assign({}, queue), { rateLimits: Object.assign(Object.assign({}, queue.rateLimits), this.buildRateLimits()), retryConfig: Object.assign(Object.assign({}, queue.retryConfig), this.buildRetryConfig()) }),
+            });
             console.log(`[express-cloud-tasks] Updated queue: ${queue.name}`);
-            return response[0];
         });
+    }
+    buildRateLimits() {
+        const { maxConcurrentDispatches, maxDispatchesPerSecond } = this.config.rateLimits || {};
+        return Object.assign(Object.assign({}, (maxConcurrentDispatches ? { maxConcurrentDispatches } : {})), (maxDispatchesPerSecond ? { maxDispatchesPerSecond } : {}));
+    }
+    buildRetryConfig() {
+        const { maxAttempts, maxBackoff, maxDoublings, maxRetryDuration, minBackoff, } = this.config.retryConfig || {};
+        return Object.assign(Object.assign(Object.assign(Object.assign(Object.assign({}, (maxAttempts ? { maxAttempts } : {})), (maxDoublings ? { maxDoublings } : {})), (maxRetryDuration
+            ? { maxRetryDuration: this.buildGoogleDuration(maxRetryDuration) }
+            : {})), (minBackoff
+            ? { minBackoff: this.buildGoogleDuration(minBackoff) }
+            : {})), (maxBackoff
+            ? { maxBackoff: this.buildGoogleDuration(maxBackoff) }
+            : {}));
+    }
+    buildGoogleDuration(milliseconds) {
+        return {
+            seconds: Math.floor(milliseconds / 1000),
+            nanos: (milliseconds % 1000) * 1000 * 1000,
+        };
+    }
+    buildGoogleTimestamp(date) {
+        return { seconds: date.getTime() / 1000 };
+    }
+    parseGoogleDuration(duration) {
+        if (!duration) {
+            return undefined;
+        }
+        return (Number(duration.seconds || 0) * 1000 + (duration.nanos || 0) / 1000 / 1000);
     }
 }
 exports.CloudTasksQueue = CloudTasksQueue;
+CloudTasksQueue.clients = new Map();
 //# sourceMappingURL=queue.js.map

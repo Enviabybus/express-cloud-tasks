@@ -1,4 +1,4 @@
-import { CloudTasksConfig } from './config';
+import { CloudTasksConfig } from "./config";
 type CloudTasksHandler = (...args: unknown[]) => unknown;
 export interface CloudTasksPayload {
     handlerId: string;
@@ -8,7 +8,8 @@ export declare class CloudTasksQueue {
     config: CloudTasksConfig;
     name: string;
     handlers: Record<string, CloudTasksHandler>;
-    private _cloudTasksClient?;
+    private static clients;
+    private queueReady?;
     constructor(name: string, config: CloudTasksConfig);
     addHandler(handlerId: string, handler: CloudTasksHandler): void;
     getHandler(id: string): CloudTasksHandler;
@@ -20,14 +21,16 @@ export declare class CloudTasksQueue {
         scheduleTime?: Date;
     }): Promise<boolean>;
     private get cloudTasksClient();
-    private buildCloudTasksQueueRetryConfig;
-    private buildGoogleDuration;
-    private buildGoogleTimestamp;
-    private getCloudTaskQueue;
+    private ensureQueue;
+    private syncQueue;
     private createQueue;
     private didQueueChanged;
-    private parseGoogleDuration;
     private updateQueue;
+    private buildRateLimits;
+    private buildRetryConfig;
+    private buildGoogleDuration;
+    private buildGoogleTimestamp;
+    private parseGoogleDuration;
 }
 export {};
 //# sourceMappingURL=queue.d.ts.map

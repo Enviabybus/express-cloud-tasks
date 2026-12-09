@@ -22,46 +22,46 @@ const CloudTasksApi = (config, loader) => {
     (0, config_1.validateConfig)(config);
     const router = express_1.default.Router();
     const { handlerPath, serviceUrl } = config;
+    const authClient = new google_auth_library_1.OAuth2Client();
     const authenticate = (token) => __awaiter(void 0, void 0, void 0, function* () {
-        const authClient = new google_auth_library_1.OAuth2Client();
         yield authClient.verifyIdToken({
             idToken: token,
             audience: new URL(handlerPath, serviceUrl).href,
         });
     });
-    router.post(handlerPath, body_parser_1.default.raw({ type: 'application/octet-stream' }), (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    router.post(handlerPath, body_parser_1.default.raw({ type: "application/octet-stream" }), (req, res) => __awaiter(void 0, void 0, void 0, function* () {
         try {
             if (!req.body) {
-                const msg = 'no payload received';
+                const msg = "no payload received";
                 console.error(`error: ${msg}`);
                 res.status(400).send(`Bad Request: ${msg}`);
                 return;
             }
             const payload = JSON.parse(req.body);
             if (!payload.handlerId) {
-                const msg = 'invalid Express Cloud Tasks payload format';
+                const msg = "invalid Express Cloud Tasks payload format";
                 console.error(`error: ${msg}`);
                 res.status(400).send(`Bad Request: ${msg}`);
                 return;
             }
             if (config.serviceAccount) {
-                const bearer = req.header('Authorization');
+                const bearer = req.header("Authorization");
                 if (!bearer) {
-                    const msg = 'Unauthenticated request';
+                    const msg = "Unauthenticated request";
                     console.error(`error: ${msg}`);
                     res.status(401).send(`Unauthorized: ${msg}`);
                     return;
                 }
-                const token = bearer.replace(/Bearer\s/i, '');
+                const token = bearer.replace(/Bearer\s/i, "");
                 try {
                     yield authenticate(token);
                 }
                 catch (e) {
-                    res.status(400).send('Invalid token');
+                    res.status(400).send("Invalid token");
                     return;
                 }
             }
-            const queueName = req.headers['x-cloudtasks-queuename'];
+            const queueName = req.headers["x-cloudtasks-queuename"];
             const { handlerId, args = [] } = payload;
             yield loader(queueName, handlerId, args);
             res.sendStatus(204);
